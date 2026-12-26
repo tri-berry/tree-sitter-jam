@@ -2,6 +2,10 @@
 
 [![crates.io](https://img.shields.io/crates/v/tree-sitter-jam.svg)](https://crates.io/crates/tree-sitter-jam)
 
+Tangled: [jamlang.tngl.sh/tree-sitter-jam](https://tangled.org/jamlang.tngl.sh/tree-sitter-jam)
+
+GitHub: [tri-berry/tree-sitter-jam](https://github.com/tri-berry/tree-sitter-jam)
+
 Tree-sitter grammar for the [Jam](https://github.com/raphamorim/jam) programming language.
 
 ## Using from Rust
