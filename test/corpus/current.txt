@@ -1,0 +1,225 @@
+==================
+Compile-time declarations, builtins and loops
+==================
+pub comp const N = 8;
+fn sum(comp n: u32, xs: []u8) u32 {
+    comp var i = 0;
+    inline while (i < n) { i = i + 1; }
+    comp if (@isLinux()) { return @sizeOf([N]u8); }
+    else if (n == 0) { return 0; }
+    for x in xs { use(x); }
+    for j in 0:n { use(j); }
+    loop { break; }
+    return n / 2;
+}
+
+---
+
+(source_file
+  (const_declaration
+    (identifier)
+    (number_literal))
+  (function_declaration
+    (identifier)
+    (parameter_list
+      (parameter
+        (identifier)
+        (primitive_type))
+      (parameter
+        (identifier)
+        (slice_type
+          (primitive_type))))
+    (primitive_type)
+    (block
+      (variable_declaration
+        (identifier)
+        (number_literal))
+      (while_statement
+        (binary_expression
+          (identifier)
+          (identifier))
+        (block
+          (assignment_statement
+            (identifier)
+            (binary_expression
+              (identifier)
+              (number_literal)))))
+      (if_statement
+        (call_expression
+          (builtin_function
+            (identifier))
+          (argument_list))
+        (block
+          (return_statement
+            (call_expression
+              (builtin_function
+                (identifier))
+              (argument_list
+                (array_type
+                  (identifier)
+                  (primitive_type))))))
+        (if_statement
+          (binary_expression
+            (identifier)
+            (number_literal))
+          (block
+            (return_statement
+              (number_literal)))))
+      (for_statement
+        (identifier)
+        (identifier)
+        (block
+          (expression_statement
+            (call_expression
+              (identifier)
+              (argument_list
+                (identifier))))))
+      (for_statement
+        (identifier)
+        (number_literal)
+        (identifier)
+        (block
+          (expression_statement
+            (call_expression
+              (identifier)
+              (argument_list
+                (identifier))))))
+      (loop_statement
+        (block
+          (break_statement)))
+      (return_statement
+        (binary_expression
+          (identifier)
+          (number_literal))))))
+
+==================
+Qualified types, typed literals and variadic calls
+==================
+const { Vec } = import("std").collections;
+const m = import("pkg").model;
+const Caller = struct {
+    cfn call(self: Self, f: fn(m.P) u32, args: ...) u32 {
+        const p: m.P = m.P { x: 1 };
+        return @callC(u32, f, p, args...);
+    }
+};
+
+---
+
+(source_file
+  (destructuring_import_declaration
+    (identifier)
+    (string_literal)
+    (identifier))
+  (import_declaration
+    (identifier)
+    (string_literal)
+    (identifier))
+  (const_declaration
+    (identifier)
+    (struct_definition
+      (method_declaration
+        (function_declaration
+          (identifier)
+          (parameter_list
+            (parameter
+              (identifier)
+              (named_type
+                (identifier)))
+            (parameter
+              (identifier)
+              (function_type
+                (named_type
+                  (identifier)
+                  (identifier))
+                (primitive_type)))
+            (parameter
+              (identifier)
+              (variadic_parameter)))
+          (primitive_type)
+          (block
+            (variable_declaration
+              (identifier)
+              (named_type
+                (identifier)
+                (identifier))
+              (struct_literal
+                (member_expression
+                  (identifier)
+                  (identifier))
+                (struct_literal_field
+                  (identifier)
+                  (number_literal))))
+            (return_statement
+              (call_expression
+                (builtin_function
+                  (identifier))
+                (argument_list
+                  (identifier)
+                  (identifier)
+                  (identifier)
+                  (spread_argument
+                    (identifier)))))))))))
+
+==================
+Generic enum expressions and qualified patterns
+==================
+fn Opt(T: type) type { return enum { Some(T), None }; }
+fn check(v: Opt(u32)) {
+    match (v) {
+        Opt(u32).Some(x) { use(x); }
+        m.Status.None { return; }
+    }
+}
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameter_list
+      (parameter
+        (identifier)
+        (primitive_type)))
+    (primitive_type)
+    (block
+      (return_statement
+        (enum_definition
+          (enum_variant
+            (identifier)
+            (named_type
+              (identifier)))
+          (enum_variant
+            (identifier))))))
+  (function_declaration
+    (identifier)
+    (parameter_list
+      (parameter
+        (identifier)
+        (generic_type
+          (identifier)
+          (primitive_type))))
+    (block
+      (expression_statement
+        (match_expression
+          (identifier)
+          (match_arm
+            (enum_variant_pattern
+              (generic_type
+                (identifier)
+                (primitive_type))
+              (identifier)
+              (identifier))
+            (match_arm_body
+              (expression_statement
+                (call_expression
+                  (identifier)
+                  (argument_list
+                    (identifier))))))
+          (match_arm
+            (enum_variant_pattern
+              (identifier)
+              (identifier)
+              (identifier))
+            (match_arm_body
+              (return_statement))))))))
