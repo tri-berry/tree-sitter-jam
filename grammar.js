@@ -1,10 +1,8 @@
 /**
  * Tree-sitter grammar for the Jam programming language.
  *
- * Tracks the syntax accepted by the upstream compiler at
- * /Users/rapha/Documents/a/jam (src/parser.cpp + src/lexer.cpp). When the
- * compiler grows new forms, mirror them here and add a corpus test under
- * test/corpus/.
+ * Tracks the syntax accepted by the Jam compiler in crates/jam-syntax.
+ * Mirror new forms here and add regression tests under test/corpus/.
  */
 
 module.exports = grammar({
@@ -17,12 +15,16 @@ module.exports = grammar({
 
   word: $ => $.identifier,
 
-  // Jam is ambiguity-free as a language rule (see project memory): every
-  // token sequence has exactly one parse. Tree-sitter `conflicts: [...]`
-  // entries would mean two rules can both match the same tokens — a
-  // smell to be refactored away rather than declared. Keep this list
-  // empty; encode disambiguation in the rules instead.
-  conflicts: $ => [],
+  // Delay decisions until the suffix distinguishes a qualified type
+  // from a variant, a type argument from an array, or a typed literal
+  // from the block that follows a for-loop's iterable.
+  conflicts: $ => [
+    [$._type_name, $.enum_variant_pattern],
+    [$._type_name],
+    [$.slice_type, $.array_literal],
+    [$.array_type, $.array_literal],
+    [$._non_block_expression, $.struct_literal],
+  ],
 
   supertypes: $ => [
     $._top_level_item,
@@ -58,6 +60,7 @@ module.exports = grammar({
       '(',
       field('path', $.string_literal),
       ')',
+      repeat(seq('.', field('member', $.identifier))),
       ';'
     ),
 
@@ -74,6 +77,7 @@ module.exports = grammar({
       '(',
       field('path', $.string_literal),
       ')',
+      repeat(seq('.', field('member', $.identifier))),
       ';'
     ),
 
@@ -85,6 +89,7 @@ module.exports = grammar({
     //   pub const Timer = struct { ... };
     const_declaration: $ => seq(
       optional(field('modifier', 'pub')),
+      optional('comp'),
       'const',
       field('name', $.identifier),
       optional(seq(':', field('type', $._type))),
@@ -92,7 +97,6 @@ module.exports = grammar({
       field('value', choice(
         $.struct_definition,
         $.union_definition,
-        $.enum_definition,
         $._expression
       )),
       ';'
@@ -182,22 +186,24 @@ module.exports = grammar({
     ),
 
     parameter: $ => seq(
+      optional('comp'),
       field('name', $.identifier),
       ':',
       optional(field('mode', $.parameter_mode)),
-      field('type', $._type)
+      field('type', choice($._type, $.variadic_parameter))
     ),
 
     // Modes are parser keywords sitting between `:` and the type. `let`
     // is implicit (default); only `mut` and `move` are spelled.
     parameter_mode: $ => choice('mut', 'move'),
 
-    // `...` — only legal as the trailing parameter on an `extern fn`.
+    // `...` — unnamed in extern functions or named in cfn methods.
     variadic_parameter: $ => '...',
 
     // ---- Types -------------------------------------------------------------
 
     _type: $ => choice(
+      $.function_type,
       $.primitive_type,
       $.pointer_type,
       $.slice_type,
@@ -206,12 +212,17 @@ module.exports = grammar({
       $.named_type
     ),
 
+    function_type: $ => prec.right(seq(
+      'fn', '(', commaSep($._type), ')',
+      optional(field('return_type', $._type))
+    )),
+
     primitive_type: $ => choice(
       'u1', 'u8', 'u16', 'u32', 'u64',
       'i8', 'i16', 'i32', 'i64',
       'f32', 'f64',
       'bool', 'str',
-      'type'
+      'type', 'noreturn'
     ),
 
     // Pointer types require an explicit qualifier:
@@ -237,6 +248,7 @@ module.exports = grammar({
     ),
 
     _single_pointer_element: $ => choice(
+      $.function_type,
       $.primitive_type,
       $.pointer_type,
       $.array_type,
@@ -257,15 +269,17 @@ module.exports = grammar({
 
     // `Foo(T, U)` — generic instantiation in a type position.
     generic_type: $ => prec(1, seq(
-      field('name', $.identifier),
+      field('name', $._type_name),
       '(',
       field('arguments', commaSep1($._type)),
       optional(','),
       ')'
     )),
 
-    // Bare user-named type (`Point`, `Self`, `T`, ...).
-    named_type: $ => $.identifier,
+    // User-defined types can include a module path.
+    _type_name: $ => seq(repeat(seq($.identifier, '.')), $.identifier),
+
+    named_type: $ => $._type_name,
 
     // ---- Statements --------------------------------------------------------
 
@@ -280,6 +294,7 @@ module.exports = grammar({
       $.return_statement,
       $.if_statement,
       $.while_statement,
+      $.loop_statement,
       $.for_statement,
       $.break_statement,
       $.continue_statement,
@@ -291,6 +306,7 @@ module.exports = grammar({
     // requires every binding to carry an initializer (no `undefined` form);
     // the grammar enforces the same.
     variable_declaration: $ => seq(
+      optional('comp'),
       field('binding', choice('const', 'var')),
       field('name', $.identifier),
       optional(seq(':', field('type', $._type))),
@@ -306,6 +322,7 @@ module.exports = grammar({
     ),
 
     if_statement: $ => seq(
+      optional('comp'),
       'if',
       '(',
       field('condition', $._expression),
@@ -313,11 +330,14 @@ module.exports = grammar({
       field('consequence', $.block),
       optional(seq(
         'else',
-        field('alternative', $.block)
+        field('alternative', choice($.block, $.if_statement))
       ))
     ),
 
+    loop_statement: $ => seq('loop', field('body', $.block)),
+
     while_statement: $ => seq(
+      optional('inline'),
       'while',
       '(',
       field('condition', $._expression),
@@ -331,9 +351,10 @@ module.exports = grammar({
       'for',
       field('variable', $.identifier),
       'in',
-      field('start', $._expression),
-      ':',
-      field('end', $._expression),
+      choice(
+        seq(field('start', $._expression), ':', field('end', $._expression)),
+        field('iterable', $._expression)
+      ),
       field('body', $.block)
     ),
 
@@ -383,12 +404,12 @@ module.exports = grammar({
     parenthesized_expression: $ => seq('(', $._expression, ')'),
 
     // `{ field: value, ... }` — works for structs and (single-field) unions.
-    struct_literal: $ => prec(1, seq(
+    struct_literal: $ => seq(
+      optional(field('type', choice($.identifier, $.call_expression, $.member_expression))),
       '{',
-      commaSep1($.struct_literal_field),
-      optional(','),
+      optional(seq(commaSep1($.struct_literal_field), optional(','))),
       '}'
-    )),
+    ),
 
     struct_literal_field: $ => seq(
       field('name', $.identifier),
@@ -425,13 +446,13 @@ module.exports = grammar({
     ),
 
     // `a.b` — also `a.*` for pointer deref (handled separately).
-    member_expression: $ => prec.left(8, seq(
+    member_expression: $ => prec.left(9, seq(
       field('object', $._expression),
       '.',
       field('member', $.identifier)
     )),
 
-    index_expression: $ => prec.left(8, seq(
+    index_expression: $ => prec.left(9, seq(
       field('object', $._expression),
       '[',
       field('index', choice($._expression, $.range_expression)),
@@ -447,13 +468,13 @@ module.exports = grammar({
 
     // Pointer dereference — `p.*`. Distinct from member_expression because
     // the trailing token is `*`, not an identifier.
-    deref_expression: $ => prec.left(8, seq(
+    deref_expression: $ => prec.left(9, seq(
       field('pointer', $._expression),
       '.',
       '*'
     )),
 
-    address_of_expression: $ => prec(7, seq('&', field('value', $._expression))),
+    address_of_expression: $ => prec(8, seq('&', field('value', $._expression))),
 
     // Jam is ambiguity-free: `match (x) {} (y)` must have exactly one
     // parse. The compiler's parsePrimary returns immediately after a
@@ -461,12 +482,15 @@ module.exports = grammar({
     // called. Encode that by restricting the callee to non-block-ending
     // forms — the tokens after a `match … }` then start the next
     // statement, never a call argument list.
-    call_expression: $ => prec(8, seq(
+    call_expression: $ => prec(9, seq(
       field('callee', $._non_block_expression),
       field('arguments', $.argument_list)
     )),
 
+    builtin_function: $ => seq('@', $.identifier),
+
     _non_block_expression: $ => choice(
+      $.builtin_function,
       $.number_literal,
       $.boolean_literal,
       $.string_literal,
@@ -475,6 +499,7 @@ module.exports = grammar({
       $.array_literal,
       $.array_repeat_literal,
       $.struct_expression,
+      $.enum_definition,
       $.member_expression,
       $.index_expression,
       $.deref_expression,
@@ -486,52 +511,59 @@ module.exports = grammar({
       $.parenthesized_expression
     ),
 
+    spread_argument: $ => seq($.identifier, '...'),
+
+    _argument: $ => choice(
+      $.spread_argument,
+      $._expression, $.slice_type, $.pointer_type, $.array_type, $.function_type
+    ),
+
     argument_list: $ => seq(
       '(',
       optional(seq(
-        $._expression,
-        repeat(seq(',', $._expression)),
+        $._argument,
+        repeat(seq(',', $._argument)),
         optional(',')
       )),
       ')'
     ),
 
     // Prefix unary: -x, !x, ~x.
-    unary_expression: $ => prec(7, seq(
+    unary_expression: $ => prec(8, seq(
       field('operator', choice('-', '!', '~')),
       field('operand', $._expression)
     )),
 
     // `expr as Type` — explicit numeric / enum cast.
-    cast_expression: $ => prec.left(6, seq(
+    cast_expression: $ => prec.left(9, seq(
       field('value', $._expression),
       'as',
       field('type', $._type)
     )),
 
-    // Binary ops — precedence ladder mirrors src/parser.cpp:
-    //   logical or  < logical and < bitwise/comparison < shift
+    // Binary ops — precedence ladder mirrors jam-syntax/src/parser.rs:
+    //   logical or  < logical and < comparison < bitwise < shift
     //   < addition  < multiplication.
-    // Jam has no `/` (division); only `+ - * %` for arithmetic.
     binary_expression: $ => {
       const table = [
-        ['or',  1],
-        ['and', 2],
+        ['||',  1],
+        ['&&',  2],
         ['==',  3],
         ['!=',  3],
         ['<',   3],
         ['<=',  3],
         ['>',   3],
         ['>=',  3],
-        ['|',   3],
-        ['^',   3],
-        ['&',   3],
-        ['<<',  4],
-        ['>>',  4],
-        ['+',   5],
-        ['-',   5],
-        ['*',   6],
-        ['%',   6],
+        ['|',   4],
+        ['^',   4],
+        ['&',   4],
+        ['<<',  5],
+        ['>>',  5],
+        ['+',   6],
+        ['-',   6],
+        ['*',   7],
+        ['/',   7],
+        ['%',   7],
       ];
       return choice(...table.map(([op, p]) =>
         prec.left(p, seq(
@@ -595,7 +627,7 @@ module.exports = grammar({
     // `Variant`, `Variant(b1, ...)`, `EnumName.Variant`, or
     // `EnumName.Variant(b1, b2, ...)`. The `EnumName.` qualifier is optional.
     enum_variant_pattern: $ => seq(
-      optional(seq(field('enum', $.identifier), '.')),
+      optional(seq(field('enum', choice($._type_name, $.generic_type)), '.')),
       field('variant', $.identifier),
       optional(seq(
         '(',
@@ -628,7 +660,7 @@ module.exports = grammar({
 
     // Numeric literal. Magnitude only — a leading unary minus is parsed
     // by unary_expression and folded by the compiler. Bases mirror the
-    // compiler's number_literal.cpp: decimal, `0x` hex, `0b` binary,
+    // compiler's number_literal.rs: decimal, `0x` hex, `0b` binary,
     // `0o` octal, decimal floats with optional `e` exponent, and hex
     // floats with the IEEE-754 `p` (binary) exponent.
     number_literal: $ => choice(
@@ -654,7 +686,7 @@ module.exports = grammar({
     escape_sequence: $ => token.immediate(seq(
       '\\',
       choice(
-        /[nrt\\0"]/,
+        /[nrt\\0"']/,
         /x[0-9a-fA-F]{2}/,
         /u\{[0-9a-fA-F]+\}/
       )
