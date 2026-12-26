@@ -1,5 +1,8 @@
 ; Keywords
 [
+  "comp"
+  "inline"
+  "loop"
   "fn"
   "tfn"
   "cfn"
@@ -26,10 +29,10 @@
   "move"
 ] @keyword
 
-; Logical operator keywords
+; Logical operators
 [
-  "and"
-  "or"
+  "&&"
+  "||"
 ] @keyword.operator
 
 ; Types
@@ -50,6 +53,8 @@
 
 (method_declaration
   (function_declaration name: (identifier) @function.method))
+
+(builtin_function) @function.builtin
 
 ; Function calls
 (call_expression
@@ -91,6 +96,7 @@
   "+"
   "-"
   "*"
+  "/"
   "%"
   "&"
   "|"
@@ -139,3 +145,7 @@
 
 ; Comments
 (line_comment) @comment
+
+; Typed literals and variadic forwarding
+(struct_literal type: (identifier) @type)
+(spread_argument "..." @punctuation.special)

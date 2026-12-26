@@ -8,4 +8,4 @@ repository = "https://github.com/tri-berry/tree-sitter-jam"
 
 [grammars.jam]
 repository = "https://github.com/tri-berry/tree-sitter-jam"
-rev = "05229ae0a4f9d261818f4939c72dcb638df522cb"
+rev = "20792fae19033e6e14cf4197f62ac7ef10ee1513"
